@@ -1,13 +1,20 @@
-// Screenshot scenes behind ?shot=action|title|finish|drift. Each plays the
-// real race forward with a seeded autopilot at the wheel, so every frame is
-// what a genuine race looks like and the same seed gives the same frame.
+// Screenshot scenes behind ?shot=action|drift|championship|champion|finish.
+// Each plays the real race forward with a seeded autopilot at the wheel, so
+// every frame is what a genuine race looks like and the same seed gives the
+// same frame. The championship scenes bank real points and medals from
+// simulated rounds — nothing on screen is staged by hand.
 
 import { STEP, clamp, angleWrap } from './config.js';
 import { cornerSpeed, isStuck } from './cars.js';
+import { World } from './world.js';
+import { makeChampionship, startChampionship, recordRound } from './championship.js';
+import { makeMedalState, evaluateMedals, awardMedals } from './medals.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_RACE = 'race';
 export const SCREEN_RESULTS = 'results';
+export const SCREEN_GARAGE = 'garage';
+export const SCREEN_CHAMPION = 'champion';
 
 /** A competent pilot for the player's car: racing line, corner braking, nitro on straights. */
 export function autopilotControl(world, aggression = 1) {
@@ -43,12 +50,18 @@ export function autopilotControl(world, aggression = 1) {
   const curvature = track.maxCurvatureAhead(car.distAlong + 40, 300 + car.speed * 0.4);
   const targetSpeed = cornerSpeed(curvature) * (0.96 + aggression * 0.1);
   const fwd = car.forwardSpeed;
+  // Drift the corners at the car to charge nitro — the slide is the
+  // throttle. Hysteresis keeps a started slide alive through the exit.
+  const hereCurvature = track.maxCurvatureAhead(car.distAlong + 10, 130);
+  const drift = (car.drifting ? hereCurvature > 0.0025 : hereCurvature > 0.0035) && fwd > 195;
+  const nitro = curvature < 0.0022 && car.nitro > 0.25 && fwd > 210;
   return {
-    steer: clamp(diff * 2.8, -1, 1),
-    throttle: fwd < targetSpeed - 4 ? 1 : 0,
-    brake: fwd > targetSpeed + 30 ? 1 : 0,
-    drift: Math.abs(diff) > 0.42 && fwd > 240 && curvature > 0.0035,
-    nitro: curvature < 0.0012 && car.nitro > 0.4 && fwd > 230,
+    steer: clamp(diff * (drift ? 3.8 : 2.8), -1, 1),
+    // While nitro burns, stay on the throttle toward the nitro top speed.
+    throttle: nitro || fwd < targetSpeed - 4 ? 1 : 0,
+    brake: !nitro && fwd > targetSpeed + 30 ? 1 : 0,
+    drift,
+    nitro,
   };
 }
 
@@ -61,26 +74,83 @@ function playForward(world, seconds, stopWhen) {
   }
 }
 
+/** Run a whole race until every car is home, so tables show real times. */
+function runRaceToCompletion(world) {
+  const steps = Math.floor(900 / STEP);
+  for (let i = 0; i < steps; i += 1) {
+    world.step(STEP, autopilotControl(world, 1));
+    if (world.cars.every((c) => c.finished)) break;
+  }
+}
+
+/** Bank a finished world into championship + medal state. Returns style. */
+function bankWorld(world, champ, medalState, circuitIndex) {
+  const stats = world.raceStats();
+  const earned = awardMedals(medalState, circuitIndex, evaluateMedals(stats));
+  recordRound(champ, world.standings);
+  return { earned, style: world.style.total };
+}
+
 /**
  * Stage the named scene in `world` and return the screen to draw.
- * action: lap 2, mid-pack, at speed (the cover). title: the start screen
- * over the whole circuit. finish: the results after a full race.
- * drift: mid-slide through a fast corner, smoke and skid marks flying.
+ * action: final lap, lead battle, nitro or slipstream live (the cover).
+ * drift: lap 2+ mid-slide with a ×3+ drift chain burning.
+ * championship: round 1 banked, garage catalog with points and medals.
+ * champion: both rounds banked, champion crowned with points arithmetic.
+ * finish: the upgraded results screen after one full race.
  */
-export function stageShot(name, world) {
+// Run a full first round on Sunset Coast in a scratch world and bank it,
+// so race scenes can be staged as championship round 2 with real points
+// and medals already on the board.
+function championshipContext(seed) {
+  const scratch = new World(seed, 0);
+  runRaceToCompletion(scratch);
+  const champ = startChampionship(makeChampionship());
+  const medalState = makeMedalState();
+  bankWorld(scratch, champ, medalState, 0);
+  return { champ, medalState };
+}
+
+export function stageShot(name, world, seed = 7) {
   world.reset();
   if (name === 'title') {
     return { screen: SCREEN_TITLE, overview: true };
   }
+  if (name === 'championship') {
+    const champ = startChampionship(makeChampionship());
+    const medalState = makeMedalState();
+    runRaceToCompletion(world);
+    bankWorld(world, champ, medalState, world.circuitIndex);
+    return { screen: SCREEN_GARAGE, overview: true, champ, medalState };
+  }
+  if (name === 'champion') {
+    const champ = startChampionship(makeChampionship());
+    const medalState = makeMedalState();
+    const round1 = new World(seed, 0);
+    runRaceToCompletion(round1);
+    const first = bankWorld(round1, champ, medalState, 0);
+    runRaceToCompletion(world);
+    const second = bankWorld(world, champ, medalState, world.circuitIndex);
+    return {
+      screen: SCREEN_CHAMPION,
+      overview: true,
+      champ,
+      medalState,
+      styleTotal: first.style + second.style,
+    };
+  }
   if (name === 'finish') {
-    playForward(world, 900, (w) => w.phase === 'finished');
-    // Let the field stream home so the table shows real finish times.
-    playForward(world, 40, (w) => w.cars.every((c) => c.finished));
-    return { screen: SCREEN_RESULTS, overview: false };
+    const champ = startChampionship(makeChampionship());
+    const medalState = makeMedalState();
+    runRaceToCompletion(world);
+    const { earned } = bankWorld(world, champ, medalState, world.circuitIndex);
+    world.bannerTime = 0;
+    return { screen: SCREEN_RESULTS, overview: false, champ, medalState, medalsEarned: earned };
   }
   if (name === 'drift') {
     // A showboat pilot: throws the car sideways at every real corner and
-    // holds the slide, so the frame catches smoke, skid marks and angle.
+    // holds the slide, so the frame catches smoke, skid marks, angle —
+    // and a drift chain worth printing.
     let driftTime = 0;
     const steps = Math.floor(300 / STEP);
     for (let i = 0; i < steps; i += 1) {
@@ -96,21 +166,24 @@ export function stageShot(name, world) {
       world.step(STEP, control);
       if (p.drifting && p.speed > 175) driftTime += STEP;
       else driftTime = 0;
-      const closeField = world.raceTime < 40 || world.gapSeconds(p) < 9 || world.raceTime > 55;
-      if (driftTime > 0.3 && world.skidMarks.length > 20 && closeField) break;
+      const lateEnough = p.lap >= 2 && world.style.chain >= 3;
+      const fallback = world.raceTime > 70 && world.style.chain >= 2;
+      if (driftTime > 0.3 && world.skidMarks.length > 30 && (lateEnough || fallback)) break;
       if (world.phase === 'finished') break;
     }
-    return { screen: SCREEN_RACE, overview: false };
+    return { screen: SCREEN_RACE, overview: false, ...championshipContext(seed) };
   }
-  // action: race into lap 2 and freeze on a busy frame — rivals in view, at
-  // speed, and the field still close enough that the standings tell a story.
+  // action: the final lap, fighting for the lead at full speed — rivals in
+  // frame, slipstream or nitro live, style score already in six figures.
   playForward(world, 300, (w) => {
     const p = w.player;
-    if (w.playerLap < 2 || w.raceTime < 30) return false;
-    const near = w.cars.filter((c) => c !== p && Math.hypot(c.x - p.x, c.y - p.y) < 460);
+    if (p.lap < 3 || w.raceTime < 40) return false;
+    const near = w.cars.filter((c) => c !== p && Math.hypot(c.x - p.x, c.y - p.y) < 540);
     const ahead = near.filter((c) => c.progress > p.progress).length;
-    if (near.length >= 2 && ahead >= 1 && p.speed > 330 && w.gapSeconds(p) < 6.5) return true;
-    return w.raceTime > 56 && near.length >= 2 && p.speed > 295;
+    const boosted = p.slipstream || p.nitroActive;
+    if (p.position <= 3 && near.length >= 2 && ahead >= 1 && p.speed > 350 && boosted) return true;
+    if (w.raceTime > 75 && near.length >= 2 && p.speed > 320 && boosted) return true;
+    return w.raceTime > 95 && near.length >= 2 && p.speed > 300;
   });
-  return { screen: SCREEN_RACE, overview: false };
+  return { screen: SCREEN_RACE, overview: false, ...championshipContext(seed) };
 }

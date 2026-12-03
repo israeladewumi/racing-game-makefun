@@ -7,8 +7,15 @@ import { World } from './world.js';
 import { Renderer } from './render.js';
 import { Input } from './input.js';
 import { RaceAudio } from './audio.js';
-import { drawHud, drawTitle, drawResults, drawOverlay } from './hud.js';
-import { stageShot, SCREEN_TITLE, SCREEN_RESULTS } from './shots.js';
+import {
+  drawHud, drawTitle, drawResults, drawOverlay, drawGarage, drawChampion,
+  TITLE_BUTTONS, RESULTS_BUTTON, CHAMPION_BUTTON,
+} from './hud.js';
+import { stageShot, SCREEN_TITLE, SCREEN_RESULTS, SCREEN_GARAGE, SCREEN_CHAMPION } from './shots.js';
+import {
+  makeChampionship, startChampionship, recordRound, championshipComplete, ROUND_CIRCUITS,
+} from './championship.js';
+import { loadMedals, saveMedals, evaluateMedals, awardMedals, medalCount } from './medals.js';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') || 7);
@@ -31,10 +38,30 @@ let paused = false;
 let helpOpen = false;
 let bestLapEver = Infinity;
 let resultsDelay = 0;
+let champ = makeChampionship();
+let medalState = loadMedals();
+let lastMedalsEarned = [];
+let champStyleTotal = 0;
+let resultsBanked = false;
+
+/** Mirror championship and medal state onto the world for the HUD. */
+function refreshHudInfo() {
+  world.hudInfo = {
+    champActive: champ.active,
+    champRound: champ.round,
+    champPoints: champ.points.You || 0,
+    medalCount: medalCount(medalState),
+    circuitMedals: new Set(medalState.byCircuit[circuitIndex] || []),
+  };
+}
 
 if (shotName) {
-  const staged = stageShot(shotName, world);
+  const staged = stageShot(shotName, world, seed);
   screen = staged.screen;
+  if (staged.champ) champ = staged.champ;
+  if (staged.medalState) medalState = staged.medalState;
+  if (staged.styleTotal !== undefined) champStyleTotal = staged.styleTotal;
+  if (staged.medalsEarned) lastMedalsEarned = staged.medalsEarned;
   if (staged.overview) renderer.overview(VIEW.width, VIEW.height);
   else {
     renderer.camera.zoom = 1.15;
@@ -44,16 +71,65 @@ if (shotName) {
 } else {
   renderer.overview(VIEW.width, VIEW.height);
 }
+refreshHudInfo();
 
 function startRace() {
   world.reset();
+  refreshHudInfo();
   screen = 'race';
   paused = false;
   resultsDelay = 0;
+  resultsBanked = false;
+  lastMedalsEarned = [];
   renderer.camera.zoom = 1.15;
   renderer.follow(world.player, VIEW.width, VIEW.height, 0);
   audio.ensure();
   if (statusEl) statusEl.textContent = 'Race started. Three laps against five rivals.';
+}
+
+function rebuildWorld(index) {
+  circuitIndex = index;
+  world = new World(seed, circuitIndex);
+  renderer = new Renderer(world.track, seed);
+  refreshHudInfo();
+}
+
+function startChampionshipFlow() {
+  champ = startChampionship(makeChampionship());
+  champStyleTotal = 0;
+  rebuildWorld(ROUND_CIRCUITS[0]);
+  startRace();
+  if (statusEl) statusEl.textContent = 'Championship round 1 of 2: Sunset Coast.';
+}
+
+function nextRound() {
+  rebuildWorld(ROUND_CIRCUITS[champ.round]);
+  startRace();
+  if (statusEl) statusEl.textContent = `Championship round ${champ.round + 1} of 2.`;
+}
+
+function showGarage() {
+  screen = SCREEN_GARAGE;
+  renderer.overview(VIEW.width, VIEW.height);
+}
+
+function backToTitle() {
+  screen = SCREEN_TITLE;
+  renderer.overview(VIEW.width, VIEW.height);
+}
+
+/** Bank medals and championship points the moment a race finishes. */
+function bankResults() {
+  if (resultsBanked) return;
+  resultsBanked = true;
+  const stats = world.raceStats();
+  lastMedalsEarned = awardMedals(medalState, circuitIndex, evaluateMedals(stats));
+  saveMedals(medalState);
+  if (champ.active) {
+    recordRound(champ, world.standings);
+    champStyleTotal += world.style.total;
+  }
+  refreshHudInfo();
 }
 
 function buttonClicked(x, y, w, h) {
@@ -61,9 +137,7 @@ function buttonClicked(x, y, w, h) {
 }
 
 function switchCircuit() {
-  circuitIndex = (circuitIndex + 1) % 2;
-  world = new World(seed, circuitIndex);
-  renderer = new Renderer(world.track, seed);
+  rebuildWorld((circuitIndex + 1) % 2);
   renderer.overview(VIEW.width, VIEW.height);
   if (statusEl) statusEl.textContent = `Circuit: ${world.track.circuit.name}.`;
 }
@@ -71,12 +145,31 @@ function switchCircuit() {
 function handleUi() {
   if (input.pressed('m')) audio.toggleMute();
   if (screen === SCREEN_TITLE) {
-    if (input.pressed('t') || buttonClicked(VIEW.width / 2 - 210, 700, 420, 44)) switchCircuit();
-    if (input.pressed('enter') || buttonClicked(VIEW.width / 2 - 150, 596, 300, 62)) startRace();
+    if (input.pressed('t') || buttonClicked(TITLE_BUTTONS.circuit.x, TITLE_BUTTONS.circuit.y, TITLE_BUTTONS.circuit.w, TITLE_BUTTONS.circuit.h)) switchCircuit();
+    if (input.pressed('c') || buttonClicked(TITLE_BUTTONS.championship.x, TITLE_BUTTONS.championship.y, TITLE_BUTTONS.championship.w, TITLE_BUTTONS.championship.h)) startChampionshipFlow();
+    else if (input.pressed('g') || buttonClicked(TITLE_BUTTONS.garage.x, TITLE_BUTTONS.garage.y, TITLE_BUTTONS.garage.w, TITLE_BUTTONS.garage.h)) showGarage();
+    else if (input.pressed('enter') || buttonClicked(TITLE_BUTTONS.start.x, TITLE_BUTTONS.start.y, TITLE_BUTTONS.start.w, TITLE_BUTTONS.start.h)) startRace();
+    return;
+  }
+  if (screen === SCREEN_GARAGE) {
+    if (input.pressed('c')) startChampionshipFlow();
+    else if (input.pressed('enter')) startRace();
+    else if (input.pressed('g') || input.pressed('escape')) backToTitle();
+    return;
+  }
+  if (screen === SCREEN_CHAMPION) {
+    if (input.pressed('enter') || buttonClicked(CHAMPION_BUTTON.x, CHAMPION_BUTTON.y, CHAMPION_BUTTON.w, CHAMPION_BUTTON.h)) {
+      champ = makeChampionship();
+      backToTitle();
+    }
     return;
   }
   if (screen === SCREEN_RESULTS) {
-    if (input.pressed('enter') || buttonClicked(VIEW.width / 2 - 160, 556, 320, 60)) startRace();
+    if (input.pressed('enter') || buttonClicked(RESULTS_BUTTON.x, RESULTS_BUTTON.y, RESULTS_BUTTON.w, RESULTS_BUTTON.h)) {
+      if (champ.active && championshipComplete(champ)) screen = SCREEN_CHAMPION;
+      else if (champ.active) nextRound();
+      else startRace();
+    }
     return;
   }
   if (input.pressed('p') || input.pressed('escape')) paused = !paused;
@@ -101,6 +194,7 @@ function stepWorld() {
     }
   }
   if (world.phase === 'finished') {
+    bankResults();
     resultsDelay += STEP;
     if (resultsDelay > 2.4) { screen = SCREEN_RESULTS; world.bannerTime = 0; }
   }
@@ -116,16 +210,31 @@ function draw() {
     drawTitle(ctx, world, bestLapEver);
     return;
   }
+  if (screen === SCREEN_GARAGE) {
+    drawGarage(ctx, world, champ, medalState);
+    return;
+  }
+  if (screen === SCREEN_CHAMPION) {
+    drawChampion(ctx, world, champ, medalState, champStyleTotal);
+    return;
+  }
   drawHud(ctx, world);
-  if (screen === SCREEN_RESULTS) drawResults(ctx, world);
+  if (screen === SCREEN_RESULTS) {
+    drawResults(ctx, world, {
+      champ,
+      medalsEarned: lastMedalsEarned,
+      medalTotal: medalCount(medalState),
+    });
+  }
   if (paused) {
     drawOverlay(ctx, 'PAUSED', ['Press P or ESC to resume', 'R restarts the race · M mutes']);
   } else if (helpOpen) {
     drawOverlay(ctx, 'HOW TO RACE', [
       'WASD / arrows drive · SHIFT drifts · SPACE nitro',
       'Hold the mouse to accelerate and steer',
-      'Drifting charges nitro. Sit behind a rival to slipstream.',
-      'Throttle just before green for a PERFECT START.',
+      'DRIFT = NITRO: the slide charges your boost.',
+      'Drift chains, slipstreams and overtakes score style points.',
+      'Throttle just before green for a PERFECT START (+50,000).',
       'Grass is slow, kerbs are grippy. Brake before the hairpin.',
       'Finish 3 laps ahead of Marlin, Vesper, Solace, Orion and Bracken.',
       'Press H to close',

@@ -6,6 +6,7 @@ import { LIVERIES, RACE, CAR, clamp } from './config.js';
 import { Track } from './track.js';
 import { makeCar, stepCar, collideCars, aiControl } from './cars.js';
 import { makeRng } from './rng.js';
+import { SCORE, makeStyleScore, stepStyleScore, awardBonus } from './scoring.js';
 
 export const PHASE_COUNTDOWN = 'countdown';
 export const PHASE_RACE = 'race';
@@ -47,6 +48,20 @@ export class World {
     this.lastPlayerPosition = this.player.position;
     this.startState = 'waiting'; // waiting | perfect | jumped
     this.jumpHold = 0;
+    // Style score and the race stats medals are judged from.
+    this.style = makeStyleScore();
+    this.stats = {
+      driftTime: 0,
+      slipstreamTime: 0,
+      nitroTime: 0,
+      scrapes: 0,
+      overtakes: 0,
+      maxKmh: 0,
+      bestPosition: this.player.position,
+      perfectStart: false,
+      cleanLaps: 0,
+    };
+    this.scrapesThisLap = 0;
     for (const car of this.cars) {
       car.startDelay = car.isPlayer ? 0 : 0.04 + this.rng() * 0.26;
       car.slipstream = false;
@@ -88,7 +103,13 @@ export class World {
 
   handleEvents() {
     for (const ev of this.events) {
-      if (ev.type === 'scrape') this.spawnParticles(ev.x, ev.y, 7, 'spark', 2.4, ev.car.angle + Math.PI);
+      if (ev.type === 'scrape') {
+        this.spawnParticles(ev.x, ev.y, 7, 'spark', 2.4, ev.car.angle + Math.PI);
+        if (ev.car.isPlayer) {
+          this.stats.scrapes += 1;
+          this.scrapesThisLap += 1;
+        }
+      }
       if (ev.type === 'bump') this.spawnParticles(ev.x, ev.y, 6, 'spark', 3.2, 0);
     }
   }
@@ -117,6 +138,8 @@ export class World {
         if (this.startState === 'perfect') {
           this.player.nitro = Math.min(1, this.player.nitro + 0.3);
           this.banner = 'PERFECT START!';
+          this.stats.perfectStart = true;
+          awardBonus(this.style, 'PERFECT START', SCORE.perfectStart);
           this.events.push({ type: 'lap' });
         } else if (this.startState === 'jumped') {
           this.jumpHold = 1.0;
@@ -156,11 +179,22 @@ export class World {
     collideCars(this.cars, this.events);
     this.applySlipstreams(dt);
     this.handleEvents();
+    // Player stats and style score accumulate from live car state.
+    if (this.player.drifting) this.stats.driftTime += dt;
+    if (this.player.slipstream) this.stats.slipstreamTime += dt;
+    if (this.player.nitroActive) this.stats.nitroTime += dt;
+    this.stats.maxKmh = Math.max(this.stats.maxKmh, this.playerKmh());
+    stepStyleScore(this.style, this.player, dt);
     this.updatePositions();
+    this.stats.bestPosition = Math.min(this.stats.bestPosition, this.player.position);
     if (this.player.position !== this.lastPlayerPosition && this.phase === PHASE_RACE) {
       const gained = this.lastPlayerPosition - this.player.position;
       this.posFlash = gained > 0 ? `▲ P${this.player.position}` : `▼ P${this.player.position}`;
       this.posFlashTime = 1.4;
+      if (gained > 0) {
+        this.stats.overtakes += gained;
+        awardBonus(this.style, 'OVERTAKE', SCORE.overtake * gained);
+      }
       this.lastPlayerPosition = this.player.position;
     }
     if (this.posFlashTime > 0) this.posFlashTime -= dt;
@@ -197,7 +231,12 @@ export class World {
       if (car.lap >= 1 && lapTime > 5) {
         car.lapTimes.push(lapTime);
         car.bestLap = Math.min(car.bestLap, lapTime);
+        if (car.isPlayer && this.scrapesThisLap === 0) {
+          this.stats.cleanLaps += 1;
+          awardBonus(this.style, 'CLEAN LAP', SCORE.cleanLap);
+        }
       }
+      if (car.isPlayer) this.scrapesThisLap = 0;
       car.lap = lapIndex;
       car.lapStart = this.raceTime;
       if (car.lap > RACE.laps) {
@@ -283,5 +322,32 @@ export class World {
 
   playerKmh() {
     return Math.abs(this.player.forwardSpeed) * CAR.kmhPerPx;
+  }
+
+  /**
+   * The finished race as medal facts: position, laps, style score and the
+   * accumulated driving stats, with the winner's marks for comparison.
+   */
+  raceStats() {
+    const p = this.player;
+    const winner = this.standings[0];
+    const raceBestLap = Math.min(...this.cars.map((c) => c.bestLap));
+    let finishGapToWinner = Infinity;
+    if (p.finished && winner.finished) {
+      finishGapToWinner = p === winner
+        ? (this.standings[1].finished ? this.standings[1].finishTime - p.finishTime : Infinity)
+        : p.finishTime - winner.finishTime;
+    }
+    return {
+      ...this.stats,
+      position: p.position,
+      finished: p.finished,
+      finishTime: p.finishTime,
+      bestLap: p.bestLap,
+      raceBestLap,
+      finishGapToWinner,
+      styleScore: this.style.total,
+      style: this.style,
+    };
   }
 }

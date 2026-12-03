@@ -199,10 +199,15 @@ export function aiControl(car, track, cars, time, gapToPlayer) {
   const band = clamp(gapToPlayer / 1800, -0.05, 0.05);
   targetSpeed *= 1 + band;
   const fwd = car.forwardSpeed;
-  const throttle = fwd < targetSpeed - 6 ? 1 : 0;
-  const brake = fwd > targetSpeed + 26 ? 1 : 0;
-  const straight = curvature < 0.0012;
-  const nitro = straight && car.nitro > 0.45 && fwd > 240;
-  const drift = Math.abs(diff) > 0.4 && fwd > 240 && curvature > 0.0035;
-  return { steer, throttle, brake, drift, nitro };
+  const straight = curvature < 0.0022;
+  const nitro = straight && car.nitro > 0.25 && fwd > 210;
+  // While nitro burns, the target is the nitro top speed, not the corner.
+  const throttle = nitro || fwd < targetSpeed - 6 ? 1 : 0;
+  const brake = !nitro && fwd > targetSpeed + 26 ? 1 : 0;
+  // Drift the corners at the car, not the ones half a straight away: the
+  // slide is how nitro is earned, for rivals too. Hysteresis keeps a
+  // started slide alive through the corner exit.
+  const hereCurvature = track.maxCurvatureAhead(car.distAlong + 10, 130);
+  const drift = (car.drifting ? hereCurvature > 0.0025 : hereCurvature > 0.0035) && fwd > 195;
+  return { steer: drift ? clamp(steer * 1.35, -1, 1) : steer, throttle, brake, drift, nitro };
 }

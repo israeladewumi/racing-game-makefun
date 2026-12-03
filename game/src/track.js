@@ -159,6 +159,34 @@ export class Track {
     return worst;
   }
 
+  /**
+   * Corners on the lap, counted from the spline: clusters of samples
+   * whose curvature passes the braking threshold, each cluster one
+   * corner. The garage circuit cards print this number.
+   */
+  cornerCount() {
+    const threshold = 0.0022;
+    let corners = 0;
+    let inCorner = false;
+    let gap = 0;
+    for (const s of this.samples) {
+      if (Math.abs(s.curvature) > threshold) {
+        if (!inCorner && gap >= 8) corners += 1;
+        inCorner = true;
+        gap = 0;
+      } else {
+        inCorner = false;
+        gap += 1;
+      }
+    }
+    return corners;
+  }
+
+  /** Lap length in kilometres at the game's own speed scale. */
+  lapKm() {
+    return (this.length * (0.56 / 3.6)) / 1000;
+  }
+
   /** Grid slot: rows of two behind the start line, staggered. */
   gridSlot(slot) {
     const row = Math.floor(slot / 2);
