@@ -50,6 +50,7 @@ export class World {
     this.jumpHold = 0;
     // Style score and the race stats medals are judged from.
     this.style = makeStyleScore();
+    this.cornersDriftedSet = new Set();
     this.stats = {
       driftTime: 0,
       slipstreamTime: 0,
@@ -57,6 +58,8 @@ export class World {
       scrapes: 0,
       overtakes: 0,
       maxKmh: 0,
+      maxChain: 1,
+      cornersDrifted: 0,
       bestPosition: this.player.position,
       perfectStart: false,
       cleanLaps: 0,
@@ -180,11 +183,20 @@ export class World {
     this.applySlipstreams(dt);
     this.handleEvents();
     // Player stats and style score accumulate from live car state.
-    if (this.player.drifting) this.stats.driftTime += dt;
+    if (this.player.drifting) {
+      this.stats.driftTime += dt;
+      // Drifting through a named corner collects it for the corner medals.
+      const corner = this.track.cornerAt(this.player.distAlong, 110);
+      if (corner && !this.cornersDriftedSet.has(corner.name)) {
+        this.cornersDriftedSet.add(corner.name);
+        this.stats.cornersDrifted = this.cornersDriftedSet.size;
+      }
+    }
     if (this.player.slipstream) this.stats.slipstreamTime += dt;
     if (this.player.nitroActive) this.stats.nitroTime += dt;
     this.stats.maxKmh = Math.max(this.stats.maxKmh, this.playerKmh());
     stepStyleScore(this.style, this.player, dt);
+    this.stats.maxChain = Math.max(this.stats.maxChain, this.style.chain);
     this.updatePositions();
     this.stats.bestPosition = Math.min(this.stats.bestPosition, this.player.position);
     if (this.player.position !== this.lastPlayerPosition && this.phase === PHASE_RACE) {
@@ -346,6 +358,7 @@ export class World {
       bestLap: p.bestLap,
       raceBestLap,
       finishGapToWinner,
+      cornersOnCircuit: this.track.corners.length,
       styleScore: this.style.total,
       style: this.style,
     };

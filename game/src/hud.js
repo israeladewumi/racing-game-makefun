@@ -6,8 +6,8 @@
 
 import { VIEW, RACE, CAR, PALETTE, TRACK, LIVERIES, formatTime, clamp } from './config.js';
 import { formatScore, chainMath } from './scoring.js';
-import { MEDAL_DEFS, MEDAL_TOTAL, medalCount, nextMedalProgress } from './medals.js';
-import { championshipStandings, pointsFor, CHAMPIONSHIP_ROUNDS } from './championship.js';
+import { MEDAL_DEFS, MEDAL_FAMILIES, MEDAL_TOTAL, medalCount, nextMedalProgress } from './medals.js';
+import { championshipStandings, pointsFor, CHAMPIONSHIP_ROUNDS, ROUND_CIRCUITS } from './championship.js';
 import { Track, CIRCUITS } from './track.js';
 
 // Click targets shared with main.js so buttons and hit-tests never drift.
@@ -22,7 +22,11 @@ export const CHAMPION_BUTTON = { x: VIEW.width / 2 - 180, y: 672, w: 360, h: 56 
 export const HOOK_LINE = 'DRIFT = NITRO · NO SLIDE, NO SPEED';
 
 let circuitFactsCache = null;
-/** Corner counts and lap lengths for both circuits, computed from the splines. */
+/**
+ * Every circuit's facts, computed from the real splines: corner count,
+ * the corner names, lap length, surface and weather, and which
+ * championship round it hosts (or -1 for a single-race circuit).
+ */
 export function circuitFacts() {
   if (!circuitFactsCache) {
     circuitFactsCache = CIRCUITS.map((circuit, i) => {
@@ -30,13 +34,22 @@ export function circuitFacts() {
       return {
         name: circuit.name,
         tagline: circuit.tagline,
+        surface: circuit.surface,
+        weather: circuit.weather,
         corners: track.cornerCount(),
+        cornerNames: track.corners.map((c) => c.name),
         lapKm: track.lapKm(),
+        round: ROUND_CIRCUITS.indexOf(i),
         samples: track.samples,
       };
     });
   }
   return circuitFactsCache;
+}
+
+/** Named corners across the whole calendar — the title-screen number. */
+export function totalNamedCorners() {
+  return circuitFacts().reduce((sum, fact) => sum + fact.corners, 0);
 }
 
 function panel(ctx, x, y, w, h) {
@@ -116,8 +129,9 @@ export function drawHud(ctx, world) {
   // Top-center: the one rule of the game, always on screen.
   panel(ctx, VIEW.width / 2 - 320, 14, 640, 48);
   text(ctx, HOOK_LINE, VIEW.width / 2, 39, 26, PALETTE.hudAccent, 'center');
-  // Top-left: lap, position, times, championship and medal counters.
-  panel(ctx, 16, 16, 268, 168);
+  // Top-left: lap, position, times, championship and medal counters,
+  // plus the circuit and the next named corner on the road ahead.
+  panel(ctx, 16, 16, 296, 216);
   text(ctx, `LAP ${world.playerLap}/${RACE.laps}`, 32, 46, 40, PALETTE.hudText);
   text(ctx, `POS ${p.position}/${RACE.carCount}`, 32, 88, 30, PALETTE.hudAccent);
   const last = p.lapTimes.length ? formatTime(p.lapTimes[p.lapTimes.length - 1]) : '--:--.-';
@@ -125,8 +139,17 @@ export function drawHud(ctx, world) {
   const champLine = info.champActive
     ? `CHAMPIONSHIP R${info.champRound + 1}/${CHAMPIONSHIP_ROUNDS} · ${info.champPoints} PTS`
     : 'SINGLE RACE';
-  text(ctx, champLine, 32, 142, 15, PALETTE.hudTeal);
-  text(ctx, `MEDALS ${info.medalCount ?? 0}/${MEDAL_TOTAL}`, 32, 163, 15, '#ffd76a');
+  text(ctx, champLine, 32, 140, 15, PALETTE.hudTeal);
+  text(ctx, `MEDALS ${info.medalCount ?? 0}/${MEDAL_TOTAL}`, 32, 160, 15, '#ffd76a');
+  text(ctx, `${world.track.circuit.name} · ${world.track.cornerCount()} CORNERS`, 32, 182, 15, PALETTE.hudText);
+  const nextCorner = world.track.nextCorner(p.distAlong);
+  if (nextCorner) {
+    const atCorner = world.track.cornerAt(p.distAlong, 110);
+    const cornerLine = atCorner
+      ? `AT ${atCorner.name.toUpperCase()}${p.drifting ? ' — DRIFTING!' : ''}`
+      : `NEXT: ${nextCorner.name.toUpperCase()}`;
+    text(ctx, cornerLine, 32, 204, 14, p.drifting && atCorner ? '#5dff8a' : '#9fb4d8');
+  }
   // Top-right: minimap, then the style-score panel with its arithmetic.
   drawMinimap(ctx, world, VIEW.width - 268, 16, 252, 168);
   panel(ctx, VIEW.width - 268, 196, 252, 118);
@@ -168,7 +191,7 @@ export function drawHud(ctx, world) {
   if (p.drifting) text(ctx, 'DRIFT +NITRO', VIEW.width - 150, VIEW.height - 178, 18, PALETTE.hudTeal, 'center');
   if (p.slipstream) text(ctx, 'SLIPSTREAM!', VIEW.width - 150, VIEW.height - 202, 18, '#7ce7ff', 'center');
   if (world.posFlashTime > 0) {
-    text(ctx, world.posFlash, 36, 208, 26, world.posFlash.startsWith('▲') ? '#5dff8a' : PALETTE.danger);
+    text(ctx, world.posFlash, 36, 258, 26, world.posFlash.startsWith('▲') ? '#5dff8a' : PALETTE.danger);
   }
   if (p.offTrack && world.phase === 'race') text(ctx, 'OFF TRACK', VIEW.width / 2, 44, 22, PALETTE.danger, 'center');
   // Wrong-way warning.
@@ -225,7 +248,7 @@ export function drawTitle(ctx, world, bestLap) {
   ctx.textBaseline = 'middle';
   ctx.fillText('SUNFALL GP', VIEW.width / 2, 118);
   text(ctx, HOOK_LINE, VIEW.width / 2, 178, 27, PALETTE.hudTeal, 'center');
-  text(ctx, '2 CIRCUITS · 5 RIVALS · 3-LAP RACES · 24 MEDALS · 2-ROUND CHAMPIONSHIP', VIEW.width / 2, 210, 20, PALETTE.hudText, 'center');
+  text(ctx, `${CIRCUITS.length} CIRCUITS · ${totalNamedCorners()} NAMED CORNERS · 5 RIVALS · ${MEDAL_TOTAL} MEDALS · ${CHAMPIONSHIP_ROUNDS}-ROUND CHAMPIONSHIP`, VIEW.width / 2, 210, 20, PALETTE.hudText, 'center');
   panel(ctx, VIEW.width / 2 - 330, 232, 660, 288);
   const lines = [
     ['Drive', 'WASD / Arrow keys — or hold the mouse and steer'],
@@ -244,8 +267,8 @@ export function drawTitle(ctx, world, bestLap) {
     text(ctx, value, VIEW.width / 2 - 190, y, 19, PALETTE.hudText, 'left', 'normal');
   });
   drawButton(ctx, TITLE_BUTTONS.start, 'START RACE', 'ENTER · single race');
-  drawButton(ctx, TITLE_BUTTONS.championship, 'CHAMPIONSHIP', 'C · 2 rounds, points table');
-  drawButton(ctx, TITLE_BUTTONS.garage, 'GARAGE', 'G · circuits, drivers, medals');
+  drawButton(ctx, TITLE_BUTTONS.championship, 'CHAMPIONSHIP', `C · ${CHAMPIONSHIP_ROUNDS} rounds, points table`);
+  drawButton(ctx, TITLE_BUTTONS.garage, 'GARAGE', 'G · circuits, corners, medals');
   // Circuit switcher.
   const c = TITLE_BUTTONS.circuit;
   ctx.fillStyle = 'rgba(16, 14, 30, 0.85)';
@@ -308,21 +331,22 @@ export function drawResults(ctx, world, extras = {}) {
   } else {
     medalLines.push(`MEDALS ${extras.medalTotal ?? 0}/${MEDAL_TOTAL} — NONE NEW THIS RACE`);
   }
-  const panelHeight = medalLines.length > 1 ? 126 : 104;
+  const panelHeight = medalLines.length > 1 ? 150 : 128;
   panel(ctx, VIEW.width / 2 - 360, 462, 720, panelHeight);
   text(ctx, `STYLE ${formatScore(style.total)}`, VIEW.width / 2 - 330, 490, 26, PALETTE.hudTeal);
   text(ctx, `DRIFT ${formatScore(style.drift)} + SLIPSTREAM ${formatScore(style.slipstream)} + BONUSES ${formatScore(style.bonuses)}`, VIEW.width / 2 - 330, 518, 16, '#cfd6e4', 'left', 'normal');
+  text(ctx, `NAMED CORNERS DRIFTED: ${world.stats.cornersDrifted}/${world.track.cornerCount()} · BEST CHAIN x${world.stats.maxChain}`, VIEW.width / 2 - 330, 540, 15, '#9fb4d8', 'left', 'normal');
   medalLines.forEach((line, i) => {
-    text(ctx, line, VIEW.width / 2 - 330, 544 + i * 22, 16, '#ffd76a');
+    text(ctx, line, VIEW.width / 2 - 330, 564 + i * 22, 16, '#ffd76a');
   });
   if (champ?.active) {
     const table = championshipStandings(champ)
       .map((row) => `${row.driver.toUpperCase()} ${row.points}`)
       .join(' · ');
-    text(ctx, `CHAMPIONSHIP: ${table}`, VIEW.width / 2, 462 + panelHeight + 26, 17, PALETTE.hudText, 'center');
+    text(ctx, `CHAMPIONSHIP: ${table}`, VIEW.width / 2, 462 + panelHeight + 18, 16, PALETTE.hudText, 'center');
   }
   const label = champ?.active
-    ? (champ.round < CHAMPIONSHIP_ROUNDS ? `NEXT ROUND: ${CIRCUITS[1].name}` : 'CHAMPIONSHIP TABLE')
+    ? (champ.round < CHAMPIONSHIP_ROUNDS ? `NEXT ROUND: ${CIRCUITS[ROUND_CIRCUITS[champ.round]].name}` : 'CHAMPIONSHIP TABLE')
     : 'RACE AGAIN';
   drawButton(ctx, RESULTS_BUTTON, label, 'or press ENTER');
 }
@@ -351,84 +375,133 @@ function drawTrackOutline(ctx, samples, x, y, w, h) {
 }
 
 /**
- * The garage: the championship catalog. Both circuits with their corner
- * counts and round status, the six-driver roster with skill bars and
- * points, and the 24-medal wall with earned medals lit.
+ * The garage: the championship catalog. The full twelve-circuit roster
+ * with corner counts, lap lengths, weather and round status; the
+ * six-driver table with skill bars and points; the next circuit's
+ * outline with its named corners printed; and the 48-medal wall in
+ * twelve families, earned medals lit.
  */
 export function drawGarage(ctx, world, champ, medalState) {
-  ctx.fillStyle = 'rgba(14, 8, 26, 0.78)';
+  ctx.fillStyle = 'rgba(14, 8, 26, 0.8)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  text(ctx, 'SUNFALL GP CHAMPIONSHIP', VIEW.width / 2, 52, 44, PALETTE.hudText, 'center');
-  text(ctx, `${HOOK_LINE} — 2 ROUNDS · 24 MEDALS · ONE CHAMPION`, VIEW.width / 2, 90, 19, PALETTE.hudTeal, 'center');
+  text(ctx, 'SUNFALL GP CHAMPIONSHIP', VIEW.width / 2, 40, 38, PALETTE.hudText, 'center');
+  text(ctx, HOOK_LINE, VIEW.width / 2, 72, 18, PALETTE.hudTeal, 'center');
+  text(ctx, `${CIRCUITS.length} CIRCUITS · ${totalNamedCorners()} NAMED CORNERS · ${MEDAL_TOTAL} MEDALS · ${CHAMPIONSHIP_ROUNDS} ROUNDS · ONE CHAMPION`, VIEW.width / 2, 96, 17, PALETTE.hudAccent, 'center');
   const facts = circuitFacts();
-  // Left: circuit cards.
-  text(ctx, 'CIRCUITS', 36, 126, 18, PALETTE.hudAccent);
+  // Left: the circuit roster, championship rounds badged.
+  panel(ctx, 24, 112, 612, 356);
+  text(ctx, 'CIRCUIT ROSTER', 40, 132, 17, PALETTE.hudAccent);
+  text(ctx, 'CORNERS · LAP', 236, 132, 12, '#9fb4d8');
+  text(ctx, 'WEATHER', 392, 132, 12, '#9fb4d8');
+  text(ctx, 'STATUS', 620, 132, 12, '#9fb4d8', 'right');
   facts.forEach((fact, i) => {
-    const y = 142 + i * 168;
-    panel(ctx, 32, y, 556, 156);
-    text(ctx, `ROUND ${i + 1} · ${fact.name}`, 52, y + 30, 24, PALETTE.hudText);
-    text(ctx, fact.tagline, 52, y + 58, 15, '#cfd6e4', 'left', 'normal');
-    text(ctx, `${RACE.laps} LAPS · ${fact.corners} CORNERS · ${fact.lapKm.toFixed(1)} KM`, 52, y + 86, 17, PALETTE.hudAccent);
-    let status = 'NOT RUN YET';
-    if (champ?.active && champ.roundResults[i]) {
-      const mine = champ.roundResults[i].find((r) => r.isPlayer);
-      status = `DONE — YOU P${mine.position} (+${mine.points} PTS)`;
-    } else if (champ?.active && champ.round === i) {
-      status = 'NEXT ROUND';
+    const y = 156 + i * 26;
+    if (fact.round >= 0) {
+      ctx.fillStyle = PALETTE.hudAccent;
+      ctx.fillRect(24, y - 11, 4, 22);
+      text(ctx, `R${fact.round + 1}`, 40, y, 14, PALETTE.hudAccent);
+    } else {
+      text(ctx, '—', 40, y, 14, '#8d97ad');
     }
-    text(ctx, status, 52, y + 116, 16, PALETTE.hudTeal);
-    drawTrackOutline(ctx, fact.samples, 380, y + 14, 190, 128);
+    text(ctx, fact.name, 74, y, 15, fact.round >= 0 ? PALETTE.hudText : '#cfd6e4');
+    text(ctx, `${fact.corners} · ${fact.lapKm.toFixed(1)} KM`, 236, y, 13, PALETTE.hudAccent);
+    text(ctx, fact.weather, 392, y, 12, '#cfd6e4', 'left', 'normal');
+    let status = fact.round >= 0 ? 'NOT RUN' : 'SINGLE RACE';
+    let colour = '#8d97ad';
+    if (champ?.active && fact.round >= 0 && champ.roundResults[fact.round]) {
+      const mine = champ.roundResults[fact.round].find((r) => r.isPlayer);
+      status = `DONE P${mine.position} +${mine.points} PTS`;
+      colour = PALETTE.hudTeal;
+    } else if (champ?.active && fact.round === champ.round) {
+      status = 'NEXT ROUND';
+      colour = '#ffd76a';
+    }
+    text(ctx, status, 620, y, 13, colour, 'right');
+    if (i < facts.length - 1) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(40, y + 13);
+      ctx.lineTo(620, y + 13);
+      ctx.stroke();
+    }
   });
-  // Right: driver roster with skill bars and championship points.
-  text(ctx, 'DRIVERS', 624, 126, 18, PALETTE.hudAccent);
+  // Right top: driver roster with skill bars and championship points.
+  panel(ctx, 652, 112, 604, 180);
+  text(ctx, 'DRIVERS', 668, 132, 17, PALETTE.hudAccent);
   const table = champ?.active && champ.round > 0 ? championshipStandings(champ) : null;
   const roster = LIVERIES.map((livery) => {
     const row = table?.find((r) => r.driver === livery.driver);
     return { livery, points: row ? row.points : 0, wins: row ? row.wins : 0 };
   }).sort((a, b) => (table ? b.points - a.points : 0));
   roster.forEach(({ livery, points, wins }, i) => {
-    const y = 142 + i * 56;
-    panel(ctx, 620, y, 628, 48);
+    const y = 156 + i * 23;
     ctx.fillStyle = livery.body;
-    ctx.fillRect(636, y + 12, 24, 24);
-    text(ctx, livery.name, 672, y + 25, 19, livery.driver === 'You' ? PALETTE.hudTeal : PALETTE.hudText);
-    const skill = livery.driver === 'You' ? null : Math.round(livery.skill * 100);
-    if (skill !== null) {
-      ctx.fillStyle = 'rgba(255,255,255,0.14)';
-      ctx.fillRect(812, y + 18, 150, 12);
-      ctx.fillStyle = PALETTE.hudAccent;
-      ctx.fillRect(812, y + 18, 150 * (skill / 100), 12);
-      text(ctx, `SKILL ${skill}`, 974, y + 25, 15, '#cfd6e4');
+    ctx.fillRect(668, y - 8, 16, 16);
+    text(ctx, livery.name, 694, y, 15, livery.driver === 'You' ? PALETTE.hudTeal : PALETTE.hudText);
+    if (livery.driver === 'You') {
+      text(ctx, 'THAT IS YOU', 812, y, 13, PALETTE.hudTeal);
     } else {
-      text(ctx, 'THAT IS YOU', 812, y + 25, 15, PALETTE.hudTeal);
+      const skill = Math.round(livery.skill * 100);
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(812, y - 5, 120, 10);
+      ctx.fillStyle = PALETTE.hudAccent;
+      ctx.fillRect(812, y - 5, 120 * (skill / 100), 10);
+      text(ctx, `SKILL ${skill}`, 942, y, 13, '#cfd6e4');
     }
-    text(ctx, `${points} PTS`, 1140, y + 25, 18, '#ffd76a', 'right');
-    if (wins > 0) text(ctx, `${wins} WIN${wins > 1 ? 'S' : ''}`, 1232, y + 25, 15, '#5dff8a', 'right');
+    if (wins > 0) text(ctx, `${wins} WIN${wins > 1 ? 'S' : ''}`, 1140, y, 13, '#5dff8a', 'right');
+    text(ctx, `${points} PTS`, 1240, y, 15, '#ffd76a', 'right');
   });
-  // Bottom: the medal wall, twelve per circuit.
+  // Right bottom: the next circuit up close — outline and corner names.
+  const featuredIndex = champ?.active && champ.round < CHAMPIONSHIP_ROUNDS
+    ? ROUND_CIRCUITS[champ.round]
+    : world.circuitIndex;
+  const featured = facts[featuredIndex];
+  panel(ctx, 652, 304, 604, 164);
+  text(ctx, `NEXT UP — ${featured.name}`, 668, 324, 17, PALETTE.hudAccent);
+  text(ctx, `${RACE.laps} LAPS · ${featured.corners} CORNERS · ${featured.lapKm.toFixed(1)} KM`, 1240, 324, 14, PALETTE.hudText, 'right');
+  drawTrackOutline(ctx, featured.samples, 664, 338, 210, 118);
+  text(ctx, featured.tagline, 890, 348, 13, '#cfd6e4', 'left', 'normal');
+  text(ctx, `${featured.surface} · ${featured.weather}`, 890, 368, 13, PALETTE.hudTeal);
+  text(ctx, 'NAMED CORNERS:', 890, 390, 12, PALETTE.hudAccent);
+  featured.cornerNames.slice(0, 12).forEach((name, i) => {
+    const col = Math.floor(i / 4);
+    const row = i % 4;
+    text(ctx, name, 890 + col * 124, 408 + row * 14, 11, '#e8e2d2', 'left', 'normal');
+  });
+  if (featured.cornerNames.length > 12) {
+    text(ctx, `+${featured.cornerNames.length - 12} more on the road`, 890, 458, 11, '#9fb4d8', 'left', 'normal');
+  }
+  // Bottom: the medal wall — 48 medals, twelve families of four.
   const held = medalCount(medalState);
-  text(ctx, `MEDAL WALL — ${held}/${MEDAL_TOTAL} EARNED`, 36, 500, 18, PALETTE.hudAccent);
-  facts.forEach((fact, circuitIndex) => {
-    const y = 516 + circuitIndex * 104;
-    text(ctx, fact.name, 36, y + 8, 14, '#cfd6e4');
-    MEDAL_DEFS.forEach((def, i) => {
-      const x = 36 + i * 100;
-      const earned = (medalState.byCircuit[circuitIndex] || []).includes(def.id);
+  const earnedSet = new Set(medalState.earned);
+  text(ctx, `MEDAL WALL — ${held}/${MEDAL_TOTAL} EARNED`, 24, 486, 17, PALETTE.hudAccent);
+  MEDAL_FAMILIES.forEach((family, f) => {
+    const groupX = 16 + (f % 3) * 416;
+    const groupY = 502 + Math.floor(f / 3) * 62;
+    const familyDefs = MEDAL_DEFS.slice(f * 4, f * 4 + 4);
+    const familyDone = familyDefs.every((def) => earnedSet.has(def.id));
+    text(ctx, family, groupX + 2, groupY, 11, familyDone ? '#ffd76a' : '#9fb4d8');
+    familyDefs.forEach((def, i) => {
+      const x = groupX + i * 104;
+      const y = groupY + 8;
+      const earned = earnedSet.has(def.id);
       ctx.fillStyle = earned ? 'rgba(255, 190, 60, 0.92)' : 'rgba(255,255,255,0.07)';
       ctx.strokeStyle = earned ? '#ffe29a' : 'rgba(255,255,255,0.25)';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(x, y + 22, 92, 62, 10);
+      ctx.roundRect(x, y, 100, 44, 8);
       ctx.fill();
       ctx.stroke();
       const colour = earned ? '#3a2400' : '#8d97ad';
-      text(ctx, earned ? '★' : '☆', x + 46, y + 42, 20, colour, 'center');
+      text(ctx, earned ? '★' : '☆', x + 50, y + 13, 15, colour, 'center');
       const words = def.name.split(' ');
-      words.forEach((word, w) => text(ctx, word, x + 46, y + 62 + w * 13, 11, colour, 'center'));
+      words.forEach((word, w) => {
+        text(ctx, word, x + 50, y + 27 + w * 11, word.length > 11 ? 9 : 10, colour, 'center');
+      });
     });
   });
-  text(ctx, 'ENTER start race · C championship · G or ESC back to title', VIEW.width / 2, 764, 16, '#cfd6e4', 'center', 'normal');
-  void world;
+  text(ctx, 'ENTER start race · C championship · T next circuit · G or ESC back to title', VIEW.width / 2, 764, 15, '#cfd6e4', 'center', 'normal');
 }
 
 /** A simple gold trophy drawn from paths — the championship prize. */
@@ -468,24 +541,28 @@ export function drawChampion(ctx, world, champ, medalState, styleTotal) {
   const champLivery = LIVERIES.find((l) => l.driver === champion);
   text(ctx, champion.toUpperCase(), VIEW.width / 2, 248, 72, champLivery ? champLivery.body : PALETTE.hudText, 'center');
   const facts = circuitFacts();
-  panel(ctx, VIEW.width / 2 - 380, 292, 760, 268);
-  text(ctx, `DRIVER`, VIEW.width / 2 - 340, 322, 15, PALETTE.hudAccent);
-  text(ctx, facts[0].name, VIEW.width / 2 - 60, 322, 15, PALETTE.hudAccent, 'center');
-  text(ctx, facts[1].name, VIEW.width / 2 + 130, 322, 15, PALETTE.hudAccent, 'center');
-  text(ctx, 'TOTAL', VIEW.width / 2 + 330, 322, 15, PALETTE.hudAccent, 'right');
+  panel(ctx, VIEW.width / 2 - 450, 292, 900, 268);
+  text(ctx, 'DRIVER', VIEW.width / 2 - 410, 322, 15, PALETTE.hudAccent);
+  const roundX = [-170, -30, 110, 250];
+  ROUND_CIRCUITS.forEach((circuitIndex, r) => {
+    text(ctx, `R${r + 1} ${facts[circuitIndex].name}`, VIEW.width / 2 + roundX[r], 322, 13, PALETTE.hudAccent, 'center');
+  });
+  text(ctx, 'TOTAL', VIEW.width / 2 + 410, 322, 15, PALETTE.hudAccent, 'right');
   championshipStandings(champ).forEach((row, i) => {
     const y = 356 + i * 36;
     const livery = LIVERIES.find((l) => l.driver === row.driver);
     ctx.fillStyle = livery ? livery.body : '#888';
-    ctx.fillRect(VIEW.width / 2 - 340, y - 10, 20, 20);
-    text(ctx, `${i + 1}. ${row.driver}`, VIEW.width / 2 - 306, y, 21, row.driver === 'You' ? PALETTE.hudTeal : PALETTE.hudText);
-    text(ctx, `${row.rounds[0] ?? 0}`, VIEW.width / 2 - 60, y, 20, PALETTE.hudText, 'center');
-    text(ctx, `+ ${row.rounds[1] ?? 0}`, VIEW.width / 2 + 130, y, 20, PALETTE.hudText, 'center');
-    text(ctx, `= ${row.points}`, VIEW.width / 2 + 330, y, 22, '#ffd76a', 'right');
+    ctx.fillRect(VIEW.width / 2 - 410, y - 10, 20, 20);
+    text(ctx, `${i + 1}. ${row.driver}`, VIEW.width / 2 - 376, y, 21, row.driver === 'You' ? PALETTE.hudTeal : PALETTE.hudText);
+    row.rounds.forEach((points, r) => {
+      const label = r === 0 ? `${points}` : `+ ${points}`;
+      text(ctx, label, VIEW.width / 2 + roundX[r], y, 20, PALETTE.hudText, 'center');
+    });
+    text(ctx, `= ${row.points}`, VIEW.width / 2 + 410, y, 22, '#ffd76a', 'right');
   });
   const held = medalCount(medalState);
   text(ctx, `YOUR STYLE ${formatScore(styleTotal)} · MEDALS ${held}/${MEDAL_TOTAL}`, VIEW.width / 2, 592, 22, PALETTE.hudTeal, 'center');
-  const mine = [...new Set([...(medalState.byCircuit[0] || []), ...(medalState.byCircuit[1] || [])])]
+  const mine = medalState.earned
     .map((id) => MEDAL_DEFS.find((d) => d.id === id)?.name)
     .filter(Boolean);
   if (mine.length) {

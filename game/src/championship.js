@@ -1,11 +1,12 @@
-// Championship: two rounds — Sunset Coast, then Harbour Loop — with
-// Formula-style points for every finisher. Points bank after each round,
-// the table re-sorts, and the driver on top after round two is champion.
-// The results and garage screens print the round-by-round arithmetic.
+// Championship: four rounds — Sunset Coast, Harbour Loop, Ember Dunes,
+// Velvet Cliffs — with Formula-style points for every finisher. Points
+// bank after each round, the table re-sorts, and the driver on top
+// after round four is champion. The results and garage screens print
+// the round-by-round arithmetic.
 
 export const POINTS_TABLE = [25, 18, 15, 12, 10, 8];
-export const CHAMPIONSHIP_ROUNDS = 2;
-export const ROUND_CIRCUITS = [0, 1];
+export const CHAMPIONSHIP_ROUNDS = 4;
+export const ROUND_CIRCUITS = [0, 1, 2, 3];
 
 export function pointsFor(position) {
   return POINTS_TABLE[position - 1] || 0;

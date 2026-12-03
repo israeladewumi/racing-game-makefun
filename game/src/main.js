@@ -13,8 +13,9 @@ import {
 } from './hud.js';
 import { stageShot, SCREEN_TITLE, SCREEN_RESULTS, SCREEN_GARAGE, SCREEN_CHAMPION } from './shots.js';
 import {
-  makeChampionship, startChampionship, recordRound, championshipComplete, ROUND_CIRCUITS,
+  makeChampionship, startChampionship, recordRound, championshipComplete, ROUND_CIRCUITS, CHAMPIONSHIP_ROUNDS,
 } from './championship.js';
+import { CIRCUITS } from './track.js';
 import { loadMedals, saveMedals, evaluateMedals, awardMedals, medalCount } from './medals.js';
 
 const params = new URLSearchParams(location.search);
@@ -51,7 +52,7 @@ function refreshHudInfo() {
     champRound: champ.round,
     champPoints: champ.points.You || 0,
     medalCount: medalCount(medalState),
-    circuitMedals: new Set(medalState.byCircuit[circuitIndex] || []),
+    circuitMedals: new Set(medalState.earned),
   };
 }
 
@@ -99,13 +100,13 @@ function startChampionshipFlow() {
   champStyleTotal = 0;
   rebuildWorld(ROUND_CIRCUITS[0]);
   startRace();
-  if (statusEl) statusEl.textContent = 'Championship round 1 of 2: Sunset Coast.';
+  if (statusEl) statusEl.textContent = `Championship round 1 of ${CHAMPIONSHIP_ROUNDS}: ${world.track.circuit.name}.`;
 }
 
 function nextRound() {
   rebuildWorld(ROUND_CIRCUITS[champ.round]);
   startRace();
-  if (statusEl) statusEl.textContent = `Championship round ${champ.round + 1} of 2.`;
+  if (statusEl) statusEl.textContent = `Championship round ${champ.round + 1} of ${CHAMPIONSHIP_ROUNDS}: ${world.track.circuit.name}.`;
 }
 
 function showGarage() {
@@ -137,7 +138,7 @@ function buttonClicked(x, y, w, h) {
 }
 
 function switchCircuit() {
-  rebuildWorld((circuitIndex + 1) % 2);
+  rebuildWorld((circuitIndex + 1) % CIRCUITS.length);
   renderer.overview(VIEW.width, VIEW.height);
   if (statusEl) statusEl.textContent = `Circuit: ${world.track.circuit.name}.`;
 }
@@ -152,7 +153,8 @@ function handleUi() {
     return;
   }
   if (screen === SCREEN_GARAGE) {
-    if (input.pressed('c')) startChampionshipFlow();
+    if (input.pressed('t')) { switchCircuit(); }
+    else if (input.pressed('c')) startChampionshipFlow();
     else if (input.pressed('enter')) startRace();
     else if (input.pressed('g') || input.pressed('escape')) backToTitle();
     return;

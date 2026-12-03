@@ -1,8 +1,10 @@
-// The circuits: closed Catmull-Rom loops through hand-placed control points.
-// Sunset Coast is fast and flowing — long start straight, a kink, a top-right
-// hairpin, infield S-curves. Harbour Loop is tighter and more technical, all
-// chicanes and short bursts. Samples carry tangent, normal and curvature for
-// physics, AI and paint.
+// The circuits: closed Catmull-Rom loops. Sunset Coast and Harbour Loop
+// are hand-placed; the other ten are generated from seeded parameters —
+// star-convex loops whose radius is modulated by two harmonics plus
+// jitter, so every generated circuit is smooth, closed and drivable,
+// with its own name, surface and weather. Samples carry tangent, normal
+// and curvature for physics, AI and paint. Corners are found from the
+// spline's curvature clusters and every corner carries a name.
 
 import { TRACK, clamp } from './config.js';
 
@@ -20,10 +22,94 @@ const HARBOUR_POINTS = [
   [430, 710], [660, 1010], [490, 1260],
 ];
 
-export const CIRCUITS = [
-  { name: 'SUNSET COAST', tagline: 'Fast and flowing — brake late, drift the S-curves', points: SUNSET_POINTS, startNear: [850, 1645] },
-  { name: 'HARBOUR LOOP', tagline: 'Tight and technical — chicanes reward patience', points: HARBOUR_POINTS, startNear: [950, 1560] },
+/** Deterministic PRNG so generated circuits are identical on every load. */
+function mulberry(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Ten generated circuits: name, flavour, and the seed + shape parameters
+// the generator turns into control points. `points` is the control-point
+// count, `wobble` the radius modulation depth, `squash` the vertical
+// aspect — together they set how many corners the spline produces.
+const GENERATED_SPECS = [
+  { name: 'EMBER DUNES', tagline: 'Fast desert sweepers — drift the long right-handers', surface: 'Dust-kissed asphalt', weather: 'Ember haze', seed: 101, points: 16, wobble: 0.34, squash: 0.78 },
+  { name: 'VELVET CLIFFS', tagline: 'Cliff-edge rhythm — brake once, flow forever', surface: 'Polished stone', weather: 'Golden hour', seed: 202, points: 17, wobble: 0.38, squash: 0.84 },
+  { name: 'MISTFALL PASS', tagline: 'Mountain switchbacks in the evening mist', surface: 'Damp slate', weather: 'Sea mist', seed: 303, points: 18, wobble: 0.42, squash: 0.72 },
+  { name: 'SOLAR FLATS', tagline: 'Flat-out salt pan — the slipstream circuit', surface: 'Salt-white tarmac', weather: 'Blazing dusk', seed: 404, points: 14, wobble: 0.26, squash: 0.66 },
+  { name: 'CINDER RIDGE', tagline: 'Volcanic ridge road — every corner bites', surface: 'Cinder grit', weather: 'Ash glow', seed: 505, points: 18, wobble: 0.44, squash: 0.8 },
+  { name: 'LANTANA BAY', tagline: 'Coastal esses past the flower terraces', surface: 'Coastal asphalt', weather: 'Warm breeze', seed: 606, points: 16, wobble: 0.36, squash: 0.76 },
+  { name: 'OBSIDIAN LOOP', tagline: 'Black-glass bowl — grip is a rumour here', surface: 'Obsidian gloss', weather: 'Violet dusk', seed: 707, points: 15, wobble: 0.32, squash: 0.88 },
+  { name: 'THISTLE MOOR', tagline: 'Moorland rollers — blind crests, brave braking', surface: 'Moorland tar', weather: 'Low cloud', seed: 808, points: 17, wobble: 0.4, squash: 0.74 },
+  { name: 'AURORA STRAND', tagline: 'Northern strand under the last light', surface: 'Frosted asphalt', weather: 'Aurora dusk', seed: 909, points: 16, wobble: 0.35, squash: 0.82 },
+  { name: 'GILDED HOLLOW', tagline: 'The finale — a golden amphitheatre of corners', surface: 'Gilded stone', weather: 'Last light', seed: 1111, points: 19, wobble: 0.43, squash: 0.79 },
 ];
+
+/**
+ * Control points for one generated circuit: a star-convex loop around a
+ * centre, radius modulated by two harmonics and seeded jitter. Points
+ * stay inside the world with margin for runoff and barriers.
+ */
+function generatePoints(spec) {
+  const rand = mulberry(spec.seed);
+  const cx = 1400 + (rand() - 0.5) * 160;
+  const cy = 1000 + (rand() - 0.5) * 120;
+  const baseR = 820 + rand() * 90;
+  const k1 = 2 + Math.floor(rand() * 2); // 2-3 big lobes
+  const k2 = 4 + Math.floor(rand() * 3); // 4-6 smaller undulations
+  const p1 = rand() * Math.PI * 2;
+  const p2 = rand() * Math.PI * 2;
+  const a1 = spec.wobble * 0.62;
+  const a2 = spec.wobble * 0.38;
+  const pts = [];
+  for (let i = 0; i < spec.points; i += 1) {
+    const ang = (i / spec.points) * Math.PI * 2;
+    const jitter = 1 + (rand() - 0.5) * 0.1;
+    const r = baseR * jitter * (1 + a1 * Math.sin(k1 * ang + p1) + a2 * Math.sin(k2 * ang + p2));
+    const x = clamp(cx + Math.cos(ang) * r, 380, 2420);
+    const y = clamp(cy + Math.sin(ang) * r * spec.squash, 280, 1720);
+    pts.push([Math.round(x), Math.round(y)]);
+  }
+  return pts;
+}
+
+// Corner names: every curvature cluster on every circuit gets one,
+// drawn without repetition from first/second name parts by a stride
+// walk, so the full roster of named corners is stable and unique.
+const CORNER_FIRSTS = [
+  "Widow's", 'Ember', 'Velvet', 'Cinder', 'Gilded', 'Thistle', 'Aurora', 'Obsidian',
+  'Lantern', 'Saffron', 'Marlin', 'Vesper', 'Solace', 'Orion', 'Bracken', 'Harbour',
+  'Sunset', 'Copper', 'Juniper', 'Marble', 'Tempest', 'Willow', 'Zephyr', 'Amber',
+];
+const CORNER_SECONDS = [
+  'Elbow', 'Needle', 'Hairpin', 'Sweep', 'Kink', 'Carousel', 'Chicane', 'Crest',
+  'Hollow', 'Spiral', 'Funnel', 'Terrace', 'Vortex', 'Gateway', 'Descent', 'Climb',
+  'Esses', 'Bowl', 'Narrows', 'Switchback', 'Ribbon', 'Throat', 'Crown', 'Gate',
+];
+
+function cornerName(circuitIndex, cornerIndex) {
+  const slot = circuitIndex * 31 + cornerIndex * 17;
+  const first = CORNER_FIRSTS[slot % CORNER_FIRSTS.length];
+  const second = CORNER_SECONDS[(slot * 7 + circuitIndex) % CORNER_SECONDS.length];
+  return `${first} ${second}`;
+}
+
+export const CIRCUITS = [
+  { name: 'SUNSET COAST', tagline: 'Fast and flowing — brake late, drift the S-curves', surface: 'Dusk asphalt', weather: 'Golden hour', points: SUNSET_POINTS, startNear: [850, 1645] },
+  { name: 'HARBOUR LOOP', tagline: 'Tight and technical — chicanes reward patience', surface: 'Harbour slate', weather: 'Sea mist', points: HARBOUR_POINTS, startNear: [950, 1560] },
+  ...GENERATED_SPECS.map((spec) => {
+    const points = generatePoints(spec);
+    return { ...spec, points, startNear: points[0] };
+  }),
+];
+
+export const CIRCUIT_COUNT = CIRCUITS.length;
 
 function catmullRom(p0, p1, p2, p3, t) {
   const t2 = t * t;
@@ -36,7 +122,8 @@ function catmullRom(p0, p1, p2, p3, t) {
 
 export class Track {
   constructor(circuitIndex = 0) {
-    const circuit = CIRCUITS[circuitIndex % CIRCUITS.length];
+    this.circuitIndex = ((circuitIndex % CIRCUITS.length) + CIRCUITS.length) % CIRCUITS.length;
+    const circuit = CIRCUITS[this.circuitIndex];
     this.circuit = circuit;
     const pts = circuit.points;
     const n = pts.length;
@@ -88,6 +175,7 @@ export class Track {
       }
       this.samples[i].racingOffset = sum / count;
     }
+    this.corners = this.findCorners();
     this.startIndex = this.nearestIndex(circuit.startNear[0], circuit.startNear[1], 0, m);
     this.startDist = this.samples[this.startIndex].dist;
   }
@@ -160,26 +248,69 @@ export class Track {
   }
 
   /**
-   * Corners on the lap, counted from the spline: clusters of samples
-   * whose curvature passes the braking threshold, each cluster one
-   * corner. The garage circuit cards print this number.
+   * The lap's named corners: clusters of samples whose curvature passes
+   * the braking threshold, each cluster one corner, anchored at its
+   * tightest sample and given a name from the roster. The garage prints
+   * the names; the HUD calls the next one; medals count the ones the
+   * player drifts through.
    */
-  cornerCount() {
+  findCorners() {
     const threshold = 0.0022;
-    let corners = 0;
-    let inCorner = false;
+    const clusters = [];
+    let current = null;
     let gap = 0;
     for (const s of this.samples) {
       if (Math.abs(s.curvature) > threshold) {
-        if (!inCorner && gap >= 8) corners += 1;
-        inCorner = true;
+        if (!current && gap >= 8) current = { apex: s, peak: Math.abs(s.curvature) };
+        if (current && Math.abs(s.curvature) > current.peak) {
+          current.apex = s;
+          current.peak = Math.abs(s.curvature);
+        }
         gap = 0;
       } else {
-        inCorner = false;
         gap += 1;
+        if (gap >= 8 && current) {
+          clusters.push(current);
+          current = null;
+        }
       }
     }
-    return corners;
+    if (current) clusters.push(current);
+    return clusters.map((cluster, i) => ({
+      name: cornerName(this.circuitIndex, i),
+      dist: cluster.apex.dist,
+      index: this.samples.indexOf(cluster.apex),
+      severity: cluster.peak,
+    }));
+  }
+
+  cornerCount() {
+    return this.corners.length;
+  }
+
+  /** The corner at a lap distance, if one sits within `window` pixels. */
+  cornerAt(distAlong, window = 110) {
+    let d = distAlong % this.length;
+    if (d < 0) d += this.length;
+    let best = null;
+    let bestGap = Infinity;
+    for (const corner of this.corners) {
+      let gap = Math.abs(corner.dist - d);
+      gap = Math.min(gap, this.length - gap);
+      if (gap < bestGap) { bestGap = gap; best = corner; }
+    }
+    return bestGap <= window ? best : null;
+  }
+
+  /** The next named corner ahead of a lap distance (wraps the lap). */
+  nextCorner(distAlong) {
+    if (!this.corners.length) return null;
+    let d = distAlong % this.length;
+    if (d < 0) d += this.length;
+    for (const corner of this.corners) {
+      if (corner.dist > d + 24) return corner;
+    }
+    return this.corners[0];
   }
 
   /** Lap length in kilometres at the game's own speed scale. */

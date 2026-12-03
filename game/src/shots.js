@@ -7,7 +7,7 @@
 import { STEP, clamp, angleWrap } from './config.js';
 import { cornerSpeed, isStuck } from './cars.js';
 import { World } from './world.js';
-import { makeChampionship, startChampionship, recordRound } from './championship.js';
+import { makeChampionship, startChampionship, recordRound, ROUND_CIRCUITS } from './championship.js';
 import { makeMedalState, evaluateMedals, awardMedals } from './medals.js';
 
 export const SCREEN_TITLE = 'title';
@@ -95,19 +95,21 @@ function bankWorld(world, champ, medalState, circuitIndex) {
  * Stage the named scene in `world` and return the screen to draw.
  * action: final lap, lead battle, nitro or slipstream live (the cover).
  * drift: lap 2+ mid-slide with a ×3+ drift chain burning.
- * championship: round 1 banked, garage catalog with points and medals.
- * champion: both rounds banked, champion crowned with points arithmetic.
+ * championship: two rounds banked, garage catalog with points and medals.
+ * champion: all four rounds banked, champion crowned with points arithmetic.
  * finish: the upgraded results screen after one full race.
  */
-// Run a full first round on Sunset Coast in a scratch world and bank it,
-// so race scenes can be staged as championship round 2 with real points
-// and medals already on the board.
+// Run the first two championship rounds in scratch worlds and bank
+// them, so race scenes can be staged as round 3 on Ember Dunes with
+// real points and medals already on the board.
 function championshipContext(seed) {
-  const scratch = new World(seed, 0);
-  runRaceToCompletion(scratch);
   const champ = startChampionship(makeChampionship());
   const medalState = makeMedalState();
-  bankWorld(scratch, champ, medalState, 0);
+  for (const circuitIndex of ROUND_CIRCUITS.slice(0, 2)) {
+    const scratch = new World(seed, circuitIndex);
+    runRaceToCompletion(scratch);
+    bankWorld(scratch, champ, medalState, circuitIndex);
+  }
   return { champ, medalState };
 }
 
@@ -117,26 +119,30 @@ export function stageShot(name, world, seed = 7) {
     return { screen: SCREEN_TITLE, overview: true };
   }
   if (name === 'championship') {
-    const champ = startChampionship(makeChampionship());
-    const medalState = makeMedalState();
-    runRaceToCompletion(world);
-    bankWorld(world, champ, medalState, world.circuitIndex);
+    // Two rounds banked: the garage catalog shows two DONE rows, the
+    // next round up close, and a medal wall with real earnings lit.
+    const { champ, medalState } = championshipContext(seed);
     return { screen: SCREEN_GARAGE, overview: true, champ, medalState };
   }
   if (name === 'champion') {
+    // All four rounds banked: the first three in scratch worlds, the
+    // finale in the staged world on Velvet Cliffs.
     const champ = startChampionship(makeChampionship());
     const medalState = makeMedalState();
-    const round1 = new World(seed, 0);
-    runRaceToCompletion(round1);
-    const first = bankWorld(round1, champ, medalState, 0);
+    let styleTotal = 0;
+    for (const circuitIndex of ROUND_CIRCUITS.slice(0, 3)) {
+      const scratch = new World(seed, circuitIndex);
+      runRaceToCompletion(scratch);
+      styleTotal += bankWorld(scratch, champ, medalState, circuitIndex).style;
+    }
     runRaceToCompletion(world);
-    const second = bankWorld(world, champ, medalState, world.circuitIndex);
+    styleTotal += bankWorld(world, champ, medalState, world.circuitIndex).style;
     return {
       screen: SCREEN_CHAMPION,
       overview: true,
       champ,
       medalState,
-      styleTotal: first.style + second.style,
+      styleTotal,
     };
   }
   if (name === 'finish') {
@@ -173,17 +179,37 @@ export function stageShot(name, world, seed = 7) {
     }
     return { screen: SCREEN_RACE, overview: false, ...championshipContext(seed) };
   }
-  // action: the final lap, fighting for the lead at full speed — rivals in
-  // frame, slipstream or nitro live, style score already in six figures.
-  playForward(world, 300, (w) => {
-    const p = w.player;
-    if (p.lap < 3 || w.raceTime < 40) return false;
-    const near = w.cars.filter((c) => c !== p && Math.hypot(c.x - p.x, c.y - p.y) < 540);
+  // action: the final lap, fighting through the pack at speed — rivals
+  // in frame, slipstream or nitro live, style score already in six
+  // figures, a drift chain still burning from the last corner. The
+  // race is deterministic, so stage it twice: once to find the best
+  // final-lap frame, once to land exactly on it.
+  const probe = new World(seed, world.circuitIndex);
+  let bestStep = -1;
+  let bestScore = -Infinity;
+  const probeSteps = Math.floor(300 / STEP);
+  for (let i = 0; i < probeSteps; i += 1) {
+    probe.step(STEP, autopilotControl(probe, 1));
+    const p = probe.player;
+    if (probe.phase === 'finished') break;
+    if (p.lap < 3 || probe.raceTime < 25) continue;
+    const near = probe.cars.filter((c) => c !== p && Math.hypot(c.x - p.x, c.y - p.y) < 430);
+    if (near.length < 2) continue;
     const ahead = near.filter((c) => c.progress > p.progress).length;
-    const boosted = p.slipstream || p.nitroActive;
-    if (p.position <= 3 && near.length >= 2 && ahead >= 1 && p.speed > 350 && boosted) return true;
-    if (w.raceTime > 75 && near.length >= 2 && p.speed > 320 && boosted) return true;
-    return w.raceTime > 95 && near.length >= 2 && p.speed > 300;
-  });
+    if (ahead < 1) continue;
+    const score = probe.playerKmh()
+      + near.length * 50 + ahead * 45
+      + (p.nitroActive ? 60 : 0) + (p.slipstream ? 60 : 0)
+      + (p.drifting ? 25 : 0) + probe.style.chain * 25
+      - p.position * 15;
+    if (score > bestScore) { bestScore = score; bestStep = i; }
+  }
+  if (bestStep >= 0) {
+    const replay = new World(seed, world.circuitIndex);
+    for (let i = 0; i <= bestStep; i += 1) {
+      replay.step(STEP, autopilotControl(replay, 1));
+    }
+    Object.assign(world, replay);
+  }
   return { screen: SCREEN_RACE, overview: false, ...championshipContext(seed) };
 }
