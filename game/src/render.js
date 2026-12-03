@@ -90,15 +90,20 @@ function paintDecorations(ctx, track, rng) {
   for (let x = 0; x < TRACK.worldWidth; x += 140) {
     if ((x / 140) % 2 === 0) ctx.fillRect(x, 0, 140, TRACK.worldHeight);
   }
-  // Infield pond.
-  ctx.fillStyle = '#4fa8c9';
-  ctx.beginPath();
-  ctx.ellipse(1400, 950, 210, 120, 0.4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx.beginPath();
-  ctx.ellipse(1340, 920, 120, 55, 0.4, 0, Math.PI * 2);
-  ctx.fill();
+  // Infield pond, placed on the first candidate spot clear of the circuit.
+  const pondSpots = [[1400, 950], [1100, 1050], [1700, 900], [900, 800], [1500, 1200]];
+  for (const [px, py] of pondSpots) {
+    if (!clearOfTrack(px, py, 240)) continue;
+    ctx.fillStyle = '#4fa8c9';
+    ctx.beginPath();
+    ctx.ellipse(px, py, 200, 115, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(px - 55, py - 28, 115, 52, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    break;
+  }
   // Trees: shadowed canopies kept clear of the circuit.
   for (let i = 0; i < 260; i += 1) {
     const x = 60 + rng() * (TRACK.worldWidth - 120);
@@ -153,6 +158,58 @@ function paintDecorations(ctx, track, rng) {
   ctx.fillStyle = '#ffb03a';
   ctx.fillRect(-156, -44, 312, 8);
   ctx.restore();
+  paintBrakingBoards(ctx, track);
+  paintBanners(ctx, track);
+}
+
+/** 150 / 100 / 50 boards on the run into the tightest corner. */
+function paintBrakingBoards(ctx, track) {
+  const apex = track.hairpin();
+  const outside = apex.curvature > 0 ? -1 : 1;
+  const boards = [[150, 190], [100, 130], [50, 70]];
+  for (const [label, back] of boards) {
+    const p = track.pointAt(apex.dist - back, outside * (TRACK.halfWidth + 30));
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(Math.atan2(p.ty, p.tx));
+    ctx.fillStyle = '#f4f1e8';
+    ctx.fillRect(-17, -13, 34, 26);
+    ctx.strokeStyle = '#d93b3b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-17, -13, 34, 26);
+    ctx.fillStyle = '#23232e';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(label), 0, 1);
+    ctx.restore();
+  }
+}
+
+/** Trackside sponsor boards along the straights, in the circuit's own colours. */
+function paintBanners(ctx, track) {
+  const spots = [
+    { at: track.startDist + 520, side: 1, words: 'SUNFALL GP', colour: '#ff8c1a' },
+    { at: track.startDist + 1250, side: -1, words: 'DRIFT · BOOST · WIN', colour: '#12c2a0' },
+    { at: track.startDist + 2400, side: 1, words: track.circuit.name, colour: '#e83e8c' },
+    { at: track.startDist + 3600, side: -1, words: 'BRAKE LATE', colour: '#3f7dff' },
+  ];
+  for (const spot of spots) {
+    const p = track.pointAt(spot.at, spot.side * (TRACK.halfWidth + 96));
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(Math.atan2(p.ty, p.tx));
+    ctx.fillStyle = '#23232e';
+    ctx.fillRect(-104, -19, 208, 38);
+    ctx.fillStyle = spot.colour;
+    ctx.fillRect(-104, -19, 208, 6);
+    ctx.fillStyle = '#fff7e8';
+    ctx.font = 'bold 19px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(spot.words, 0, 3);
+    ctx.restore();
+  }
 }
 
 export function buildTrackLayer(track, seed) {
@@ -259,6 +316,16 @@ function drawCar(ctx, car, time) {
   ctx.beginPath();
   ctx.arc(-L * 0.05, 0, 3.4, 0, Math.PI * 2);
   ctx.fill();
+  // Number roundel on the nose.
+  ctx.fillStyle = '#f7f5ee';
+  ctx.beginPath();
+  ctx.arc(L * 0.3, 0, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#23232e';
+  ctx.font = 'bold 9px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(car.slot + 1), L * 0.3, 0.5);
   // Wings.
   ctx.fillStyle = wing;
   ctx.fillRect(L * 0.44, -W * 0.58, 5, W * 1.16);
@@ -352,6 +419,7 @@ export class Renderer {
       const t = 1 - p.life / p.maxLife;
       if (p.kind === 'smoke') ctx.fillStyle = `rgba(235,235,240,${0.34 * t})`;
       else if (p.kind === 'dust') ctx.fillStyle = `rgba(216,190,140,${0.4 * t})`;
+      else if (p.kind === 'wind') ctx.fillStyle = `rgba(255,255,255,${0.55 * t})`;
       else ctx.fillStyle = `rgba(255,170,60,${0.8 * t})`;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);

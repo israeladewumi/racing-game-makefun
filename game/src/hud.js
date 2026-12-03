@@ -99,6 +99,10 @@ export function drawHud(ctx, world) {
   ctx.fillStyle = '#7ce7ff';
   ctx.fillRect(VIEW.width - 196, VIEW.height - 47, 158 * p.nitro, 12);
   if (p.drifting) text(ctx, 'DRIFT +NITRO', VIEW.width - 150, VIEW.height - 178, 18, PALETTE.hudTeal, 'center');
+  if (p.slipstream) text(ctx, 'SLIPSTREAM!', VIEW.width - 150, VIEW.height - 202, 18, '#7ce7ff', 'center');
+  if (world.posFlashTime > 0) {
+    text(ctx, world.posFlash, 36, 170, 26, world.posFlash.startsWith('▲') ? '#5dff8a' : PALETTE.danger);
+  }
   if (p.offTrack && world.phase === 'race') text(ctx, 'OFF TRACK', VIEW.width / 2, 44, 22, PALETTE.danger, 'center');
   // Wrong-way warning.
   const probe = world.track.probe(p.x, p.y, p.sampleIndex);
@@ -144,8 +148,9 @@ export function drawTitle(ctx, world, bestLap) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('SUNFALL GP', VIEW.width / 2, 150);
-  text(ctx, 'SUNSET COAST CIRCUIT · 3 LAPS · 6 CARS · ONE WINNER', VIEW.width / 2, 216, 21, PALETTE.hudText, 'center');
-  panel(ctx, VIEW.width / 2 - 330, 262, 660, 300);
+  text(ctx, `${world.track.circuit.name} · 3 LAPS · 6 CARS · ONE WINNER`, VIEW.width / 2, 216, 21, PALETTE.hudText, 'center');
+  text(ctx, world.track.circuit.tagline, VIEW.width / 2, 244, 16, PALETTE.hudAccent, 'center', 'normal');
+  panel(ctx, VIEW.width / 2 - 330, 262, 660, 318);
   const lines = [
     ['Drive', 'WASD / Arrow keys — or hold the mouse and steer'],
     ['Drift', 'Hold SHIFT in corners: slide to charge nitro'],
@@ -153,10 +158,12 @@ export function drawTitle(ctx, world, bestLap) {
     ['Race', 'Beat 5 rivals over 3 laps. Grass slows you down,'],
     ['', 'kerbs are fine, the barrier is not. Brake early'],
     ['', 'for the hairpin; the field stays close all race.'],
-    ['Keys', 'P pause · H help · M mute · R restart'],
+    ['Start', 'Press throttle just before green: PERFECT START'],
+    ['', 'Jump the lights and you sit out a one-second hold'],
+    ['Keys', 'P pause · H help · M mute · R restart · T circuit'],
   ];
   lines.forEach(([key, value], i) => {
-    const y = 300 + i * 36;
+    const y = 292 + i * 33;
     if (key) text(ctx, key, VIEW.width / 2 - 300, y, 19, PALETTE.hudAccent);
     text(ctx, value, VIEW.width / 2 - 190, y, 19, PALETTE.hudText, 'left', 'normal');
   });
@@ -169,8 +176,20 @@ export function drawTitle(ctx, world, bestLap) {
   ctx.fill();
   text(ctx, 'START RACE', VIEW.width / 2, by + 32, 28, '#06231c', 'center');
   text(ctx, 'or press ENTER', VIEW.width / 2, by + 86, 17, '#cfd6e4', 'center', 'normal');
+  // Circuit switcher.
+  const cx = VIEW.width / 2 - 210;
+  const cy = by + 104;
+  ctx.fillStyle = 'rgba(16, 14, 30, 0.85)';
+  ctx.strokeStyle = PALETTE.hudPanelEdge;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx, cy, 420, 44, 10);
+  ctx.fill();
+  ctx.stroke();
+  text(ctx, `◀  CIRCUIT: ${world.track.circuit.name}  ▶`, VIEW.width / 2, cy + 23, 19, PALETTE.hudText, 'center');
+  text(ctx, 'click or press T to change circuit', VIEW.width / 2, cy + 64, 14, '#cfd6e4', 'center', 'normal');
   if (bestLap && Number.isFinite(bestLap)) {
-    text(ctx, `Your best lap: ${formatTime(bestLap)}`, VIEW.width / 2, 712, 18, PALETTE.hudTeal, 'center');
+    text(ctx, `Your best lap: ${formatTime(bestLap)}`, VIEW.width - 20, 24, 18, PALETTE.hudTeal, 'right');
   }
   void world;
 }

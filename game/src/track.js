@@ -1,14 +1,28 @@
-// The Sunset Coast Circuit: a closed Catmull-Rom loop through hand-placed control
-// points — a long start straight, a fast kink, a top-right hairpin and infield
-// S-curves. Samples carry tangent, normal and curvature for physics, AI and paint.
+// The circuits: closed Catmull-Rom loops through hand-placed control points.
+// Sunset Coast is fast and flowing — long start straight, a kink, a top-right
+// hairpin, infield S-curves. Harbour Loop is tighter and more technical, all
+// chicanes and short bursts. Samples carry tangent, normal and curvature for
+// physics, AI and paint.
 
 import { TRACK, clamp } from './config.js';
 
-const CONTROL_POINTS = [
+const SUNSET_POINTS = [
   [520, 1580], [1080, 1650], [1720, 1610], [2220, 1470],
   [2430, 1160], [2270, 890], [1990, 770], [2090, 510],
   [1890, 290], [1510, 250], [1260, 440], [1010, 310],
   [710, 350], [530, 630], [710, 900], [530, 1170], [430, 1390],
+];
+
+const HARBOUR_POINTS = [
+  [620, 1520], [1250, 1600], [1920, 1510], [2340, 1260],
+  [2290, 920], [2010, 1010], [1760, 720], [1960, 430],
+  [1620, 270], [1170, 310], [920, 560], [610, 430],
+  [430, 710], [660, 1010], [490, 1260],
+];
+
+export const CIRCUITS = [
+  { name: 'SUNSET COAST', tagline: 'Fast and flowing — brake late, drift the S-curves', points: SUNSET_POINTS, startNear: [850, 1645] },
+  { name: 'HARBOUR LOOP', tagline: 'Tight and technical — chicanes reward patience', points: HARBOUR_POINTS, startNear: [950, 1560] },
 ];
 
 function catmullRom(p0, p1, p2, p3, t) {
@@ -21,8 +35,10 @@ function catmullRom(p0, p1, p2, p3, t) {
 }
 
 export class Track {
-  constructor() {
-    const pts = CONTROL_POINTS;
+  constructor(circuitIndex = 0) {
+    const circuit = CIRCUITS[circuitIndex % CIRCUITS.length];
+    this.circuit = circuit;
+    const pts = circuit.points;
     const n = pts.length;
     const raw = [];
     const per = Math.ceil(TRACK.samples / n);
@@ -72,7 +88,7 @@ export class Track {
       }
       this.samples[i].racingOffset = sum / count;
     }
-    this.startIndex = this.nearestIndex(850, 1645, 0, m);
+    this.startIndex = this.nearestIndex(circuit.startNear[0], circuit.startNear[1], 0, m);
     this.startDist = this.samples[this.startIndex].dist;
   }
 
@@ -130,6 +146,15 @@ export class Track {
       const s = this.samples[(start + k) % m];
       worst = Math.max(worst, Math.abs(s.curvature));
       covered += s.seg;
+    }
+    return worst;
+  }
+
+  /** The tightest corner on the lap: where braking boards belong. */
+  hairpin() {
+    let worst = this.samples[0];
+    for (const s of this.samples) {
+      if (Math.abs(s.curvature) > Math.abs(worst.curvature)) worst = s;
     }
     return worst;
   }

@@ -145,6 +145,16 @@ export function collideCars(cars, events) {
   }
 }
 
+/** True only after a car has been near-stationary for over a second. */
+export function isStuck(car, time) {
+  if (car.speed >= 30) {
+    car.stuckSince = null;
+    return false;
+  }
+  if (car.stuckSince == null) car.stuckSince = time;
+  return time - car.stuckSince > 1.2;
+}
+
 /** The speed a corner of this curvature can be taken at, px/s. */
 export function cornerSpeed(curvature) {
   if (curvature < 0.0004) return CAR.topSpeed;
@@ -173,6 +183,15 @@ export function aiControl(car, track, cars, time, gapToPlayer) {
   const target = track.pointAt(car.distAlong + lookahead, lane);
   const desired = Math.atan2(target.y - car.y, target.x - car.x);
   const diff = angleWrap(desired - car.angle);
+  // Recovery: spun or wedged — reverse out, then drive back to the line.
+  if (isStuck(car, time)) {
+    const rejoin = track.pointAt(car.distAlong + 90, 0);
+    const rejoinDiff = angleWrap(Math.atan2(rejoin.y - car.y, rejoin.x - car.x) - car.angle);
+    if (Math.abs(rejoinDiff) > 2.1) {
+      return { steer: clamp(-rejoinDiff, -1, 1), throttle: 0, brake: 1, drift: false, nitro: false };
+    }
+    return { steer: clamp(rejoinDiff * 2.4, -1, 1), throttle: 1, brake: 0, drift: false, nitro: false };
+  }
   const steer = clamp(diff * 2.4, -1, 1);
 
   const curvature = track.maxCurvatureAhead(car.distAlong + 40, 300 + car.speed * 0.4);

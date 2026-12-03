@@ -3,7 +3,7 @@
 // what a genuine race looks like and the same seed gives the same frame.
 
 import { STEP, clamp, angleWrap } from './config.js';
-import { cornerSpeed } from './cars.js';
+import { cornerSpeed, isStuck } from './cars.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_RACE = 'race';
@@ -13,6 +13,10 @@ export const SCREEN_RESULTS = 'results';
 export function autopilotControl(world, aggression = 1) {
   const car = world.player;
   const track = world.track;
+  if (world.phase === 'countdown') {
+    // Feathers the throttle in the last breath before green: a perfect start.
+    return { steer: 0, throttle: world.countdown < 0.3 ? 1 : 0, brake: 0, drift: false, nitro: false };
+  }
   const lookahead = 110 + car.speed * 0.5;
   const ahead = track.pointAt(car.distAlong + lookahead, 0);
   let lane = ahead.sample.racingOffset;
@@ -27,6 +31,15 @@ export function autopilotControl(world, aggression = 1) {
   const target = track.pointAt(car.distAlong + lookahead, lane);
   const desired = Math.atan2(target.y - car.y, target.x - car.x);
   const diff = angleWrap(desired - car.angle);
+  // Recovery: spun or wedged against the barrier — reverse out and rejoin.
+  if (isStuck(car, world.time)) {
+    const rejoin = track.pointAt(car.distAlong + 90, 0);
+    const rejoinDiff = angleWrap(Math.atan2(rejoin.y - car.y, rejoin.x - car.x) - car.angle);
+    if (Math.abs(rejoinDiff) > 2.1) {
+      return { steer: clamp(-rejoinDiff, -1, 1), throttle: 0, brake: 1, drift: false, nitro: false };
+    }
+    return { steer: clamp(rejoinDiff * 2.8, -1, 1), throttle: 1, brake: 0, drift: false, nitro: false };
+  }
   const curvature = track.maxCurvatureAhead(car.distAlong + 40, 300 + car.speed * 0.4);
   const targetSpeed = cornerSpeed(curvature) * (0.96 + aggression * 0.1);
   const fwd = car.forwardSpeed;
@@ -81,19 +94,23 @@ export function stageShot(name, world) {
         control.steer = clamp(control.steer * 1.5, -1, 1);
       }
       world.step(STEP, control);
-      if (p.drifting && p.speed > 220) driftTime += STEP;
+      if (p.drifting && p.speed > 175) driftTime += STEP;
       else driftTime = 0;
-      if (driftTime > 0.5 && world.skidMarks.length > 30) break;
+      const closeField = world.raceTime < 40 || world.gapSeconds(p) < 9 || world.raceTime > 55;
+      if (driftTime > 0.3 && world.skidMarks.length > 20 && closeField) break;
       if (world.phase === 'finished') break;
     }
     return { screen: SCREEN_RACE, overview: false };
   }
-  // action: race into lap 2 and freeze on a busy frame — rivals in view, at speed.
+  // action: race into lap 2 and freeze on a busy frame — rivals in view, at
+  // speed, and the field still close enough that the standings tell a story.
   playForward(world, 300, (w) => {
     const p = w.player;
-    if (w.playerLap < 2 || w.raceTime < 26 || p.speed < 295) return false;
-    const near = w.cars.filter((c) => c !== p && Math.hypot(c.x - p.x, c.y - p.y) < 620).length;
-    return near >= 2;
+    if (w.playerLap < 2 || w.raceTime < 30) return false;
+    const near = w.cars.filter((c) => c !== p && Math.hypot(c.x - p.x, c.y - p.y) < 460);
+    const ahead = near.filter((c) => c.progress > p.progress).length;
+    if (near.length >= 2 && ahead >= 1 && p.speed > 330 && w.gapSeconds(p) < 6.5) return true;
+    return w.raceTime > 56 && near.length >= 2 && p.speed > 295;
   });
   return { screen: SCREEN_RACE, overview: false };
 }

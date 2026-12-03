@@ -13,6 +13,7 @@ import { stageShot, SCREEN_TITLE, SCREEN_RESULTS } from './shots.js';
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') || 7);
 const shotName = params.get('shot');
+let circuitIndex = Number(params.get('track') || 0);
 
 const canvas = document.getElementById('game');
 const statusEl = document.getElementById('status');
@@ -20,8 +21,8 @@ canvas.width = VIEW.width;
 canvas.height = VIEW.height;
 const ctx = canvas.getContext('2d');
 
-const world = new World(seed);
-const renderer = new Renderer(world.track, seed);
+let world = new World(seed, circuitIndex);
+let renderer = new Renderer(world.track, seed);
 const input = new Input(canvas);
 const audio = new RaceAudio();
 
@@ -59,9 +60,18 @@ function buttonClicked(x, y, w, h) {
   return input.mouse.clicked && input.mouse.x >= x && input.mouse.x <= x + w && input.mouse.y >= y && input.mouse.y <= y + h;
 }
 
+function switchCircuit() {
+  circuitIndex = (circuitIndex + 1) % 2;
+  world = new World(seed, circuitIndex);
+  renderer = new Renderer(world.track, seed);
+  renderer.overview(VIEW.width, VIEW.height);
+  if (statusEl) statusEl.textContent = `Circuit: ${world.track.circuit.name}.`;
+}
+
 function handleUi() {
   if (input.pressed('m')) audio.toggleMute();
   if (screen === SCREEN_TITLE) {
+    if (input.pressed('t') || buttonClicked(VIEW.width / 2 - 210, 700, 420, 44)) switchCircuit();
     if (input.pressed('enter') || buttonClicked(VIEW.width / 2 - 150, 596, 300, 62)) startRace();
     return;
   }
@@ -114,8 +124,9 @@ function draw() {
     drawOverlay(ctx, 'HOW TO RACE', [
       'WASD / arrows drive · SHIFT drifts · SPACE nitro',
       'Hold the mouse to accelerate and steer',
-      'Drifting charges nitro. Grass is slow, kerbs are grippy.',
-      'Brake before the hairpin — the field stays close.',
+      'Drifting charges nitro. Sit behind a rival to slipstream.',
+      'Throttle just before green for a PERFECT START.',
+      'Grass is slow, kerbs are grippy. Brake before the hairpin.',
       'Finish 3 laps ahead of Marlin, Vesper, Solace, Orion and Bracken.',
       'Press H to close',
     ]);

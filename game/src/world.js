@@ -14,8 +14,9 @@ export const PHASE_FINISHED = 'finished';
 const IDLE = { steer: 0, throttle: 0, brake: 0, drift: false, nitro: false };
 
 export class World {
-  constructor(seed) {
-    this.track = new Track();
+  constructor(seed, circuitIndex = 0) {
+    this.circuitIndex = circuitIndex;
+    this.track = new Track(circuitIndex);
     this.rng = makeRng(seed);
     this.reset();
   }
@@ -41,6 +42,15 @@ export class World {
     this.events = [];
     this.banner = '';
     this.bannerTime = 0;
+    this.posFlash = '';
+    this.posFlashTime = 0;
+    this.lastPlayerPosition = this.player.position;
+    this.startState = 'waiting'; // waiting | perfect | jumped
+    this.jumpHold = 0;
+    for (const car of this.cars) {
+      car.startDelay = car.isPlayer ? 0 : 0.04 + this.rng() * 0.26;
+      car.slipstream = false;
+    }
     this.updatePositions();
   }
 
@@ -91,6 +101,11 @@ export class World {
 
     if (this.phase === PHASE_COUNTDOWN) {
       this.countdown -= dt;
+      // The start is a skill: press the throttle in the last breath before
+      // green for a perfect start; press it early and you sit out a hold.
+      if (playerControl && playerControl.throttle > 0 && this.startState === 'waiting') {
+        this.startState = this.countdown < 0.35 ? 'perfect' : 'jumped';
+      }
       const stage = this.countdown > 2.4 ? 0 : this.countdown > 1.6 ? 1 : this.countdown > 0.8 ? 2 : this.countdown > 0 ? 3 : 4;
       if (stage !== this.countdownStage) {
         this.countdownStage = stage;
@@ -99,8 +114,17 @@ export class World {
       }
       if (this.countdown <= 0) {
         this.phase = PHASE_RACE;
-        this.banner = 'GO!';
-        this.bannerTime = 1.1;
+        if (this.startState === 'perfect') {
+          this.player.nitro = Math.min(1, this.player.nitro + 0.3);
+          this.banner = 'PERFECT START!';
+          this.events.push({ type: 'lap' });
+        } else if (this.startState === 'jumped') {
+          this.jumpHold = 1.0;
+          this.banner = 'JUMP START!';
+        } else {
+          this.banner = 'GO!';
+        }
+        this.bannerTime = 1.3;
         for (const car of this.cars) car.lapStart = 0;
       }
       this.updateFx(dt);
@@ -117,18 +141,52 @@ export class World {
         control.nitro = false;
       } else if (car.isPlayer) {
         control = playerControl || IDLE;
+        if (this.jumpHold > 0) {
+          this.jumpHold -= dt;
+          control = { ...control, throttle: 0, nitro: false };
+        }
       } else {
         control = aiControl(car, this.track, this.cars, this.time, car.progress - playerProgress);
+        if (this.raceTime < car.startDelay) control = { ...control, throttle: 0 };
       }
       stepCar(car, control, dt, this.track, this.events);
       this.trackLap(car);
       this.carFx(car, dt);
     }
     collideCars(this.cars, this.events);
+    this.applySlipstreams(dt);
     this.handleEvents();
     this.updatePositions();
+    if (this.player.position !== this.lastPlayerPosition && this.phase === PHASE_RACE) {
+      const gained = this.lastPlayerPosition - this.player.position;
+      this.posFlash = gained > 0 ? `▲ P${this.player.position}` : `▼ P${this.player.position}`;
+      this.posFlashTime = 1.4;
+      this.lastPlayerPosition = this.player.position;
+    }
+    if (this.posFlashTime > 0) this.posFlashTime -= dt;
     this.updateFx(dt);
     return this.events;
+  }
+
+  /** Drafting: sit close behind a rival and the air pulls you along. */
+  applySlipstreams(dt) {
+    for (const car of this.cars) {
+      car.slipstream = false;
+      if (car.finished || car.speed < 150) continue;
+      for (const other of this.cars) {
+        if (other === car) continue;
+        const gap = other.progress - car.progress;
+        if (gap > 18 && gap < 85 && Math.abs((other.lateral || 0) - (car.lateral || 0)) < 20) {
+          car.slipstream = true;
+          car.vx += Math.cos(car.angle) * 150 * dt;
+          car.vy += Math.sin(car.angle) * 150 * dt;
+          if (this.rng() < 0.35) {
+            this.spawnParticles(car.x, car.y, 1, 'wind', 0.3, car.angle + Math.PI);
+          }
+          break;
+        }
+      }
+    }
   }
 
   trackLap(car) {
